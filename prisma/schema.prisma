@@ -1,0 +1,113 @@
+// Prisma schema for the Literaturrecherche tool.
+// Vector search relies on the pgvector extension on Neon Postgres.
+// The `embedding` column is declared with `Unsupported("vector(1024)")`
+// because Prisma Client cannot type pgvector columns natively; all
+// reads/writes on it go through raw SQL (see src/lib/vector.ts).
+
+generator client {
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  directUrl  = env("DIRECT_URL")
+  extensions = [pgvector(map: "vector")]
+}
+
+model Project {
+  id            String         @id @default(cuid())
+  name          String
+  description   String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  documents     Document[]
+  conversations Conversation[]
+}
+
+enum DocumentStatus {
+  PENDING
+  EXTRACTING
+  EMBEDDING
+  READY
+  ERROR
+}
+
+model Document {
+  id           String         @id @default(cuid())
+  projectId    String
+  project      Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  filename     String
+  title        String?
+  authors      String[]
+  year         Int?
+  pageCount    Int?
+  rawText      String?
+  status       DocumentStatus @default(PENDING)
+  errorMessage String?
+  uploadedAt   DateTime       @default(now())
+  processedAt  DateTime?
+  chunks       Chunk[]
+
+  @@index([projectId])
+}
+
+model Chunk {
+  id         String     @id @default(cuid())
+  documentId String
+  document   Document   @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  content    String
+  pageNumber Int
+  chunkIndex Int
+
+  // pgvector column, voyage-3 embeddings are 1024-dimensional.
+  // Not accessible through the Prisma Client API directly.
+  embedding Unsupported("vector(1024)")?
+
+  citations Citation[]
+
+  @@unique([documentId, chunkIndex])
+  @@index([documentId])
+}
+
+model Conversation {
+  id        String    @id @default(cuid())
+  projectId String
+  project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  title     String?
+  createdAt DateTime  @default(now())
+  messages  Message[]
+
+  @@index([projectId])
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role           MessageRole
+  content        String
+  createdAt      DateTime     @default(now())
+  citations      Citation[]
+
+  @@index([conversationId])
+}
+
+model Citation {
+  id        String  @id @default(cuid())
+  messageId String
+  message   Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  chunkId   String
+  chunk     Chunk   @relation(fields: [chunkId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, chunkId])
+  @@index([messageId])
+  @@index([chunkId])
+}
